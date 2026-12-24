@@ -97,15 +97,16 @@ jobs:
           VER: ${{ steps.src.outputs.version }}
         run: |
           export PATH="$THEOS/toolchain/linux/iphone/bin:$THEOS/bin:$PATH"
+          find "$SRC_DIR" -type f \( -name "*.m" -o -name "*.x" \) -exec sed -i 's/@available(iOS 13\.0, \*)/[[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){13, 0, 0}]/g' {} +
           OUT_DIR="${{ github.workspace }}/dist"
           rm -rf "$OUT_DIR"
           mkdir -p "$OUT_DIR"
 
-          make -C "$SRC_DIR" clean package FINALPACKAGE=1
+          make -C "$SRC_DIR" clean package FINALPACKAGE=1 ADDITIONAL_CFLAGS="-Wno-unguarded-availability-new"
           cp "$SRC_DIR"/packages/*.deb "$OUT_DIR/${TWEAK_NAME}_${VER}_rootful_iphoneos-arm.deb"
           rm -rf "$SRC_DIR/packages" "$SRC_DIR/.theos"
 
-          make -C "$SRC_DIR" clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+          make -C "$SRC_DIR" clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless ADDITIONAL_CFLAGS="-Wno-unguarded-availability-new"
           cp "$SRC_DIR"/packages/*.deb "$OUT_DIR/${TWEAK_NAME}_${VER}_rootless_iphoneos-arm64.deb"
           rm -rf "$SRC_DIR/packages" "$SRC_DIR/.theos"
 
