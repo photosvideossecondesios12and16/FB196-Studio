@@ -1,0 +1,114 @@
+name: Auto-Build .zip to Release
+
+on:
+  push:
+    branches:
+      - "main"
+      - "master"
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag de la release (laisser vide pour lire depuis control)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-from-zip:
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract .zip (no manual unzip needed)
+        id: src
+        run: |
+          WORK_DIR="${{ runner.temp }}/fb-tweak-src"
+          rm -rf "$WORK_DIR"
+          mkdir -p "$WORK_DIR"
+
+          ZIP_FILE="$(ls -t *.zip 2>/dev/null | head -n 1 || true)"
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Archive detectee : $ZIP_FILE"
+            unzip -oq "$ZIP_FILE" -d "$WORK_DIR"
+          else
+            echo "Aucun .zip a la racine — utilisation directe des sources du depot."
+            cp -R . "$WORK_DIR"
+          fi
+
+          MAKEFILE_PATH="$(find "$WORK_DIR" -maxdepth 3 -name Makefile | head -n 1)"
+          if [ -z "$MAKEFILE_PATH" ]; then
+            echo "::error::Makefile introuvable dans l'archive ou le depot."
+            exit 1
+          fi
+
+          SRC_DIR="$(dirname "$MAKEFILE_PATH")"
+          TWEAK_NAME="$(grep -E '^TWEAK_NAME' "$SRC_DIR/Makefile" 2>/dev/null | head -n 1 | cut -d'=' -f2 | xargs || true)"
+          CTRL_VER="$(grep -E '^Version:' "$SRC_DIR/control" 2>/dev/null | head -n 1 | cut -d':' -f2 | xargs || true)"
+
+          if [ -n "${{ github.event.inputs.release_tag }}" ]; then
+            TAG="${{ github.event.inputs.release_tag }}"
+            VER="${TAG#v}"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+            VER="${TAG#v}"
+          else
+            VER="${CTRL_VER:-1.0.0}"
+            TAG="v${VER}"
+          fi
+
+          echo "src_dir=$SRC_DIR" >> "$GITHUB_OUTPUT"
+          echo "tweak_name=${TWEAK_NAME:-FB196Legacy}" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Install build tools (ldid, dpkg, xz)
+        run: brew install ldid dpkg xz
+
+      - name: Setup Theos & iOS 16.5 SDK
+        run: |
+          git clone --depth=1 --recursive https://github.com/theos/theos.git "${{ runner.temp }}/theos"
+          git clone --depth=1 https://github.com/theos/sdks.git "${{ runner.temp }}/theos-sdks"
+          mkdir -p "${{ runner.temp }}/theos/sdks"
+          mv "${{ runner.temp }}/theos-sdks/iPhoneOS16.5.sdk" "${{ runner.temp }}/theos/sdks/"
+          rm -rf "${{ runner.temp }}/theos-sdks"
+
+      - name: Compile .deb packages
+        env:
+          THEOS: ${{ runner.temp }}/theos
+          SRC_DIR: ${{ steps.src.outputs.src_dir }}
+          TWEAK_NAME: ${{ steps.src.outputs.tweak_name }}
+          VER: ${{ steps.src.outputs.version }}
+        run: |
+          OUT_DIR="${{ github.workspace }}/dist"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
+
+          make -C "$SRC_DIR" clean package FINALPACKAGE=1
+          cp "$SRC_DIR"/packages/*.deb "$OUT_DIR/${TWEAK_NAME}_${VER}_rootful_iphoneos-arm.deb"
+          rm -rf "$SRC_DIR/packages" "$SRC_DIR/.theos"
+
+          make -C "$SRC_DIR" clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+          cp "$SRC_DIR"/packages/*.deb "$OUT_DIR/${TWEAK_NAME}_${VER}_rootless_iphoneos-arm64.deb"
+          rm -rf "$SRC_DIR/packages" "$SRC_DIR/.theos"
+
+          ls -la "$OUT_DIR"
+
+      - name: Upload .deb artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.src.outputs.tweak_name }}-debs
+          path: dist/*.deb
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.src.outputs.tag }}
+          name: "FB196 Legacy Compat ${{ steps.src.outputs.tag }}"
+          make_latest: "true"
+          generate_release_notes: true
+          files: dist/*.deb
