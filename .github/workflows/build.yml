@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   build-from-zip:
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -66,15 +66,27 @@ jobs:
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
-      - name: Install build tools (ldid, dpkg, xz)
-        run: brew install ldid dpkg xz
-
-      - name: Setup Theos & iOS 16.5 SDK
+      - name: Install Linux build dependencies
         run: |
-          git clone --depth=1 --recursive https://github.com/theos/theos.git "${{ runner.temp }}/theos"
+          sudo apt-get update
+          sudo apt-get install -y build-essential fakeroot rsync curl perl unzip git libxml2 libtinfo6 dpkg xz-utils
+
+      - name: Setup Theos, Linux iOS toolchain & iOS 16.5 SDK
+        run: |
+          THEOS="${{ runner.temp }}/theos"
+          git clone --depth=1 --recursive https://github.com/theos/theos.git "$THEOS"
+
+          mkdir -p "$THEOS/toolchain"
+          curl -sSL https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz | tar -xJ -C "$THEOS/toolchain/"
+
+          if [ ! -x "$THEOS/toolchain/linux/iphone/bin/ldid" ] && ! command -v ldid >/dev/null 2>&1; then
+            sudo curl -sSL https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64 -o /usr/local/bin/ldid
+            sudo chmod +x /usr/local/bin/ldid
+          fi
+
           git clone --depth=1 https://github.com/theos/sdks.git "${{ runner.temp }}/theos-sdks"
-          mkdir -p "${{ runner.temp }}/theos/sdks"
-          mv "${{ runner.temp }}/theos-sdks/iPhoneOS16.5.sdk" "${{ runner.temp }}/theos/sdks/"
+          mkdir -p "$THEOS/sdks"
+          mv "${{ runner.temp }}/theos-sdks/iPhoneOS16.5.sdk" "$THEOS/sdks/"
           rm -rf "${{ runner.temp }}/theos-sdks"
 
       - name: Compile .deb packages
@@ -84,6 +96,7 @@ jobs:
           TWEAK_NAME: ${{ steps.src.outputs.tweak_name }}
           VER: ${{ steps.src.outputs.version }}
         run: |
+          export PATH="$THEOS/toolchain/linux/iphone/bin:$THEOS/bin:$PATH"
           OUT_DIR="${{ github.workspace }}/dist"
           rm -rf "$OUT_DIR"
           mkdir -p "$OUT_DIR"
