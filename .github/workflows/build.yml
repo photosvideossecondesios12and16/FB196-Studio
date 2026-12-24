@@ -69,7 +69,7 @@ jobs:
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential fakeroot rsync curl perl unzip git libxml2 libtinfo6 dpkg xz-utils
+          sudo apt-get install -y build-essential fakeroot rsync curl perl unzip git libxml2 libtinfo6 libplist-2.0-4 dpkg xz-utils
 
       - name: Setup Theos, Linux iOS toolchain & iOS 16.5 SDK
         run: |
